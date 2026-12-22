@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: SimpleLoot
+## Notes: Beautiful, configurable loot notifications for World of Warcraft Forever.
+## Author: SimpleAddons
+## Version: 0.1.0
+## SavedVariables: SimpleLootDB
+SimpleLoot.lua
