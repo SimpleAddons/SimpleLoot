@@ -159,6 +159,7 @@ local function queueAlert(entry)
     if not entry.preview then
         for _, card in ipairs(active) do
             if not card.entry.preview and card.entry.id == entry.id and card.entry.category == entry.category then
+                card.entry.icon = card.entry.icon or entry.icon
                 card.entry.qty = card.entry.qty + entry.qty
                 card.elapsed = FADE_IN
                 paint(card, card.entry)
@@ -167,6 +168,7 @@ local function queueAlert(entry)
         end
         for _, queued in ipairs(waiting) do
             if not queued.preview and queued.id == entry.id and queued.category == entry.category then
+                queued.icon = queued.icon or entry.icon
                 queued.qty = queued.qty + entry.qty
                 return
             end
@@ -232,21 +234,46 @@ end
 -- Prefer the client's item data, with the item-link rarity as a cache fallback.
 local qualityColors = { ["ffffffff"] = 1, ["ff1eff00"] = 2, ["ff0070dd"] = 3, ["ffa335ee"] = 4,
     ["ff9d9d9d"] = 0, ["ffff8000"] = 5 }
+local function validIcon(value)
+    if not readable(value) then return end
+    if type(value) == "number" and value > 0 then return value end
+    if type(value) == "string" and value ~= "" and not value:match("^INVTYPE_") then return value end
+end
+
+local function itemIcon(id)
+    return validIcon(safe(C_Item and C_Item.GetItemIconByID or GetItemIcon, id))
+end
+
+-- Refresh the existing card without replaying its sound or resetting its timer.
+local function updateIcon(id)
+    local icon = itemIcon(id)
+    if not icon then return end
+    for _, entry in ipairs(waiting) do
+        if entry.id == id and not entry.icon then entry.icon = icon end
+    end
+    for _, card in ipairs(active) do
+        if card.entry.id == id and not card.entry.icon then
+            card.entry.icon = icon
+            card.icon:SetTexture(icon)
+        end
+    end
+end
+
 local function describe(record)
     local name, quality, icon, classID
     if itemInfo then
-        local ok, n, _, q, _, _, _, _, _, texture, _, _, class = pcall(itemInfo, record.link or record.id)
+        local ok, n, _, q, _, _, _, _, _, _, texture, _, class = pcall(itemInfo, record.link or record.id)
         if ok then
             if readable(n) then name = n end
             if readable(q) then quality = q end
-            if readable(texture) then icon = texture end
+            icon = validIcon(texture)
             if readable(class) then classID = class end
         end
     end
     if instantInfo and (not icon or not classID) then
         local ok, _, _, _, _, texture, class = pcall(instantInfo, record.id)
         if ok then
-            if readable(texture) then icon = icon or texture end
+            icon = icon or validIcon(texture)
             if readable(class) then classID = classID or class end
         end
     end
@@ -257,7 +284,11 @@ local function describe(record)
     end
     local category = (record.quest or classID == 12) and questCategory or byQuality[quality]
     if category and name then
-        queueAlert({ id = record.id, category = category, name = name, icon = icon or record.icon, qty = record.qty })
+        icon = icon or validIcon(record.icon) or itemIcon(record.id)
+        queueAlert({ id = record.id, category = category, name = name, icon = icon, qty = record.qty })
+        if not icon and db[category.key] and C_Item and C_Item.RequestLoadItemDataByID then
+            pcall(C_Item.RequestLoadItemDataByID, record.id)
+        end
         return true
     end
     return quality ~= nil and (quality < 0 or quality > 4) and classID ~= nil
@@ -595,7 +626,9 @@ driver:SetScript("OnEvent", function(self, event, ...)
         onLootChat(...)
     elseif event == "GET_ITEM_INFO_RECEIVED" then
         local id, success = ...
-        if readable(id) and readable(success) and success and pending[id] then
+        if not readable(id) or not readable(success) or not success or not id then return end
+        updateIcon(id)
+        if pending[id] then
             local list = pending[id]
             pending[id] = nil
             for _, record in ipairs(list) do describe(record) end
